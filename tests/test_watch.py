@@ -18,12 +18,18 @@ NOW = datetime(2026, 6, 29, 12, 50, tzinfo=TZ)
 
 
 class FakeNotifier:
-    def __init__(self, fail=False):
+    """Canal falso: `fail` (siempre, mutable) o `fail_first` (los N primeros intentos)."""
+
+    def __init__(self, name="fake", fail=False, fail_first=0):
+        self.name = name
         self.sent: list[Alert] = []
         self.fail = fail
+        self.fail_first = fail_first
+        self.attempts = 0
 
     def send(self, alert):
-        if self.fail:
+        self.attempts += 1
+        if self.fail or self.attempts <= self.fail_first:
             raise RuntimeError("sin red")
         self.sent.append(alert)
 
@@ -74,11 +80,11 @@ def test_ciclo_misma_reunion_en_dos_cuentas_avisa_una_vez_y_no_es_conflicto(tmp_
 
 def test_un_notificador_que_falla_no_bloquea_a_los_demas(tmp_path):
     store = _store(tmp_path, {"trabajo": [_event("trabajo", "a", NOW + timedelta(minutes=1))]})
-    roto, bueno = FakeNotifier(fail=True), FakeNotifier()
+    roto, bueno = FakeNotifier("roto", fail=True), FakeNotifier("bueno")
     logs = []
     watch.run_cycle(store, WatchConfig(), [roto, bueno], NOW, TZ, log=logs.append)
     assert [a.title for a in bueno.sent] == ["Reunión en 1 min"]
-    assert "⚠ FakeNotifier: sin red" in logs
+    assert "⚠ roto: sin red" in logs
     assert watch.run_cycle(store, WatchConfig(), [bueno], NOW, TZ, log=logs.append) == []
 
 
@@ -86,6 +92,173 @@ def test_ciclo_respeta_los_recordatorios_configurados(tmp_path):
     store = _store(tmp_path, {"trabajo": [_event("trabajo", "a", NOW + timedelta(minutes=10))]})
     cfg = WatchConfig(reminders=(5,))
     assert watch.run_cycle(store, cfg, [FakeNotifier()], NOW, TZ, log=lambda _: None) == []
+
+
+# --- arreglo B: entrega por canal (S4, S7.4) ---------------------------------------
+
+
+def _one(tmp_path, minutes=1, uid="u1"):
+    return _store(tmp_path, {"p": [_event("p", uid, NOW + timedelta(minutes=minutes), uid=uid)]})
+
+
+def _cycle(store, notifiers, now=NOW, log=None, health=None):
+    kwargs = {"health": health} if health is not None else {}
+    return watch.run_cycle(
+        store,
+        WatchConfig(),
+        notifiers,
+        now,
+        TZ,
+        log=(log if log is not None else []).append,
+        **kwargs,
+    )
+
+
+def _base(uid, start, offset):
+    return f"reminder:{uid}@{int(start.timestamp())}:{offset}"
+
+
+def test_s4_1_notificadores_exponen_nombre_y_test_lo_imprime(capsys):
+    from calendar_tool.ntfy import NtfyNotifier
+
+    assert watch.MacNotifier().name == "macos"
+    assert NtfyNotifier("cal-7f3k9q2m8x1v4b6n0zt").name == "ntfy"
+    assert watch.send_test([FakeNotifier("canal-x"), FakeNotifier("otro", fail=True)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "✓ canal-x\n"
+    assert captured.err == "✗ otro: sin red\n"
+
+
+def test_s4_2_marca_por_canal_y_el_que_funciono_no_repite(tmp_path):
+    store = _one(tmp_path)
+    ok, roto = FakeNotifier("ok"), FakeNotifier("roto", fail=True)
+    _cycle(store, [ok, roto])
+    start = NOW + timedelta(minutes=1)
+    mark = _base("u1", start, 1) + "#ok"
+    assert store.was_sent(mark)
+    assert not store.was_sent(_base("u1", start, 1) + "#roto")
+    _cycle(store, [ok, roto], NOW + timedelta(seconds=15))
+    assert len(ok.sent) == 1
+    assert roto.attempts == 2
+
+
+def test_s4_3_marcas_base_solo_cuando_todos_entregaron(tmp_path):
+    store = _one(tmp_path)
+    start = NOW + timedelta(minutes=1)
+    ok, flaky = FakeNotifier("ok"), FakeNotifier("flaky", fail_first=2)
+    for i in range(2):
+        alerts = _cycle(store, [ok, flaky], NOW + timedelta(seconds=15 * i))
+        assert not store.was_sent(_base("u1", start, 1))
+        assert not store.was_sent(_base("u1", start, 5))
+        assert len(alerts) == (1 if i == 0 else 0)
+    alerts = _cycle(store, [ok, flaky], NOW + timedelta(seconds=30))
+    assert [a.title for a in alerts] == ["Reunión en 1 min"]
+    assert store.was_sent(_base("u1", start, 1)) and store.was_sent(_base("u1", start, 5))
+    assert _cycle(store, [ok, flaky], NOW + timedelta(seconds=45)) == []
+    assert (len(ok.sent), len(flaky.sent), flaky.attempts) == (1, 1, 3)
+
+
+def test_s4_4_si_fallan_todos_se_reintenta_en_el_ciclo_siguiente(tmp_path):
+    store = _one(tmp_path)
+    a, b = FakeNotifier("a", fail_first=1), FakeNotifier("b", fail_first=1)
+    logs = []
+    assert _cycle(store, [a, b], log=logs) == []
+    assert not any("[reminder]" in line for line in logs)
+    assert not store.was_sent(_base("u1", NOW + timedelta(minutes=1), 1))
+    alerts = _cycle(store, [a, b], NOW + timedelta(seconds=15), log=logs)
+    assert [x.title for x in alerts] == ["Reunión en 1 min"]
+    assert (len(a.sent), len(b.sent)) == (1, 1)
+
+
+def test_s4_5_el_pendiente_de_5_pasa_a_ser_el_de_1_y_el_reintento_termina(tmp_path):
+    store = _one(tmp_path, minutes=5)
+    start = NOW + timedelta(minutes=5)
+    ok, roto = FakeNotifier("ok"), FakeNotifier("roto", fail=True)
+    alerts = _cycle(store, [ok, roto])
+    assert [a.title for a in alerts] == ["Reunión en 5 min"]
+    assert store.was_sent(_base("u1", start, 5) + "#ok")
+    # Minuto 1: el de 5 se sustituye por el de 1; la marca por canal del de 5 no lo bloquea.
+    alerts = _cycle(store, [ok, roto], NOW + timedelta(minutes=4))
+    assert [a.title for a in alerts] == ["Reunión en 1 min"]
+    assert [a.title for a in ok.sent] == ["Reunión en 5 min", "Reunión en 1 min"]
+    # Al empezar la reunión deja de planificarse: no hay más intentos.
+    attempts = roto.attempts
+    assert _cycle(store, [ok, roto], start) == []
+    assert _cycle(store, [ok, roto], start + timedelta(minutes=5)) == []
+    assert roto.attempts == attempts
+
+
+def test_s4_6_un_canal_caido_se_intenta_una_vez_por_ciclo(tmp_path):
+    store = _store(
+        tmp_path,
+        {"p": [_event("p", f"e{i}", NOW + timedelta(minutes=1), uid=f"u{i}") for i in range(3)]},
+    )
+    ok, roto = FakeNotifier("ok"), FakeNotifier("roto", fail=True)
+    _cycle(store, [ok, roto])
+    assert (len(ok.sent), roto.attempts) == (6, 1)  # 3 recordatorios + 3 conflictos
+    _cycle(store, [ok, roto], NOW + timedelta(seconds=15))
+    assert (len(ok.sent), roto.attempts) == (6, 2)
+
+
+def test_s4_7_logs_solo_en_transiciones_por_canal(tmp_path):
+    store = _one(tmp_path, minutes=30)
+    cfg = WatchConfig(reminders=(30,))
+    flaky = FakeNotifier("flaky", fail=True)
+    logs = []
+
+    def cycle(t):
+        watch.run_cycle(
+            store,
+            cfg,
+            [flaky, FakeNotifier("ok")],
+            NOW + timedelta(seconds=t),
+            TZ,
+            log=logs.append,
+            health=health,
+        )
+
+    health = watch.ChannelHealth()
+    for t in (0, 15, 30):  # primer error y repeticiones
+        cycle(t)
+    assert [line for line in logs if "flaky" in line] == ["⚠ flaky: sin red"]
+    flaky.fail = False
+    cycle(45)  # error → ok
+    assert [line for line in logs if "flaky" in line] == ["⚠ flaky: sin red", "✓ flaky: recuperado"]
+    assert not any("ok" in line.split(":")[0] for line in logs if line.startswith(("⚠", "✓")))
+
+
+def test_s4_7_error_ok_error_vuelve_a_registrar(tmp_path):
+    health = watch.ChannelHealth()
+    logs = []
+    n = FakeNotifier("c")
+    for i, fail in enumerate([True, False, True, True]):
+        store = _one(tmp_path / f"d{i}", uid=f"u{i}")
+        n.fail = fail
+        watch.run_cycle(store, WatchConfig(), [n], NOW, TZ, log=logs.append, health=health)
+    assert [line for line in logs if line[0] in "⚠✓"] == [
+        "⚠ c: sin red",
+        "✓ c: recuperado",
+        "⚠ c: sin red",
+    ]
+
+
+def test_s7_4_marcas_base_antiguas_siguen_siendo_validas(tmp_path):
+    store = _one(tmp_path)
+    start = NOW + timedelta(minutes=1)
+    store.mark_sent(_base("u1", start, 1), sent_at=NOW)  # marca de antes de CT2, sin '#canal'
+    n = FakeNotifier("ok")
+    assert _cycle(store, [n]) == []
+    assert n.attempts == 0
+
+
+def test_s7_4_marca_base_antigua_del_de_5_no_bloquea_el_de_1(tmp_path):
+    store = _one(tmp_path, minutes=5)
+    start = NOW + timedelta(minutes=5)
+    store.mark_sent(_base("u1", start, 5), sent_at=NOW)
+    n = FakeNotifier("ok")
+    assert _cycle(store, [n]) == []
+    alerts = _cycle(store, [n], NOW + timedelta(minutes=4))
+    assert [a.title for a in alerts] == ["Reunión en 1 min"]
 
 
 # --- notificador macOS ---------------------------------------------------------

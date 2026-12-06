@@ -27,6 +27,8 @@ def validate_topic(topic: str) -> None:
 
 
 class NtfyNotifier:
+    name = "ntfy"
+
     def __init__(self, topic: str, server: str = DEFAULT_SERVER, urlopen=urllib.request.urlopen):
         validate_topic(topic)
         self._topic = topic

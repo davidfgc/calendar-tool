@@ -30,6 +30,41 @@ SYNC_LABEL = "com.calendar-tool.sync"
 WATCH_LABEL = "com.calendar-tool.watch"
 
 
+class ChannelState:
+    """Estado en memoria de un canal. CT3 añadirá last_ok, last_error y error_since."""
+
+    def __init__(self) -> None:
+        self.status = "unknown"  # unknown | ok | error
+
+
+class ChannelHealth:
+    """Estado por canal entre ciclos (en memoria; lo crea `main` y vive todo el proceso)."""
+
+    def __init__(self) -> None:
+        self.channels: dict[str, ChannelState] = {}
+
+    def _state(self, name: str) -> ChannelState:
+        return self.channels.setdefault(name, ChannelState())
+
+    def record_ok(self, name: str) -> bool:
+        """Registra un envío correcto. Devuelve True si el canal se recuperó (error → ok)."""
+        state = self._state(name)
+        recovered = state.status == "error"
+        state.status = "ok"
+        return recovered
+
+    def record_error(self, name: str) -> bool:
+        """Registra un fallo. Devuelve True si es una transición (primer error u ok → error)."""
+        state = self._state(name)
+        changed = state.status != "error"
+        state.status = "error"
+        return changed
+
+
+def _channel_name(notifier) -> str:
+    return getattr(notifier, "name", type(notifier).__name__)
+
+
 def run_cycle(
     store: Store,
     watch_cfg: WatchConfig,
@@ -37,8 +72,17 @@ def run_cycle(
     now: datetime,
     tz: tzinfo,
     log: Callable[[str], None] = print,
+    health: ChannelHealth | None = None,
 ) -> list[Alert]:
-    """Un ciclo: planifica los avisos pendientes, los envía y los marca como enviados."""
+    """Un ciclo: planifica los avisos pendientes y los envía canal por canal.
+
+    Cada canal tiene su marca ``<marks[0]>#<canal>``. Las marcas base del aviso se guardan
+    solo cuando todos los canales lo entregaron; mientras tanto el planificador lo sigue
+    devolviendo y solo se reintenta el canal que falló. Un canal que falla no se vuelve a
+    intentar en el mismo ciclo. Devuelve los avisos que algún canal entregó en este ciclo.
+    """
+    if health is None:
+        health = ChannelHealth()
     meetings = dedupe(store.events_between(now, now + LOOKAHEAD))
     alerts = plan_alerts(
         meetings,
@@ -49,23 +93,48 @@ def run_cycle(
         is_sent=store.was_sent,
         tz=tz,
     )
+    failed: set[str] = set()  # canales que fallaron en este ciclo
+    delivered_alerts: list[Alert] = []
     for alert in alerts:
+        all_delivered = True
+        sent_now = False
         for notifier in notifiers:
+            name = _channel_name(notifier)
+            channel_mark = f"{alert.marks[0]}#{name}"
+            if store.was_sent(channel_mark):
+                continue
+            if name in failed:
+                all_delivered = False
+                continue
             try:
                 notifier.send(alert)
             except Exception as exc:  # un canal roto no debe bloquear a los demás
-                log(f"⚠ {type(notifier).__name__}: {exc}")
-        for key in alert.marks:
-            store.mark_sent(key, sent_at=now)
-        log(
-            f"{now.astimezone(tz):%Y-%m-%d %H:%M:%S} [{alert.kind}] {alert.title} — {alert.message}"
-        )
+                failed.add(name)
+                all_delivered = False
+                if health.record_error(name):
+                    log(f"⚠ {name}: {exc}")
+                continue
+            store.mark_sent(channel_mark, sent_at=now)
+            sent_now = True
+            if health.record_ok(name):
+                log(f"✓ {name}: recuperado")
+        if all_delivered:
+            for key in alert.marks:
+                store.mark_sent(key, sent_at=now)
+        if sent_now:
+            delivered_alerts.append(alert)
+            log(
+                f"{now.astimezone(tz):%Y-%m-%d %H:%M:%S} "
+                f"[{alert.kind}] {alert.title} — {alert.message}"
+            )
     store.prune_sent(before=now - SENT_RETENTION)
-    return alerts
+    return delivered_alerts
 
 
 class MacNotifier:
     """Notificación de macOS con sonido (terminal-notifier si existe; si no, osascript)."""
+
+    name = "macos"
 
     def __init__(self, run=subprocess.run, which=shutil.which) -> None:
         self._run = run
@@ -114,7 +183,7 @@ def send_test(notifiers: list) -> int:
     )
     failed = False
     for notifier in notifiers:
-        name = type(notifier).__name__
+        name = _channel_name(notifier)
         try:
             notifier.send(alert)
             print(f"✓ {name}")
@@ -274,13 +343,20 @@ def main(argv: list[str] | None = None) -> int:
 
     store = Store(args.db)
     notifiers = build_notifiers(config)
+    health = ChannelHealth()
     try:
         while True:
             try:
                 tz = _resolve_tz(config.timezone)
                 now = datetime.now(tz)
                 run_cycle(
-                    store, config.watch, notifiers, now, tz, log=lambda s: print(s, flush=True)
+                    store,
+                    config.watch,
+                    notifiers,
+                    now,
+                    tz,
+                    log=lambda s: print(s, flush=True),
+                    health=health,
                 )
             except Exception as exc:
                 print(f"⚠ ciclo fallido: {exc}", file=sys.stderr, flush=True)
