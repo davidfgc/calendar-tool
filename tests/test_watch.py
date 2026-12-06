@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import plistlib
 from datetime import UTC, datetime, timedelta
 
@@ -560,3 +561,134 @@ def test_launchd_sin_config_existente(tmp_path, capsys):
     assert code == 2
     assert "Error de configuración" in capsys.readouterr().err
     assert not (tmp_path / "o").exists()
+
+
+# --- instantánea publicada por calendar-watch (S1.2–S1.6, S7.1) ---------------------
+
+
+def _setup_main(tmp_path, monkeypatch, extra="", notifier=None):
+    cfg = tmp_path / "accounts.toml"
+    cfg.write_text(ACCOUNT + extra, encoding="utf-8")
+    db = tmp_path / "data" / "c.db"
+    store = Store(db)
+    start = datetime.now(UTC) + timedelta(seconds=30)
+    store.replace_account_events("p", [_event("p", "a", start)], synced_at=datetime.now(UTC))
+    store.close()
+    notifier = notifier or FakeNotifier("macos")
+    monkeypatch.setattr(watch, "build_notifiers", lambda config: [notifier])
+    return cfg, db, notifier
+
+
+def test_s1_2_y_s1_4_por_defecto_junto_a_db_con_el_resultado_del_mismo_ciclo(tmp_path, monkeypatch):
+    cfg, db, _ = _setup_main(tmp_path, monkeypatch)
+    assert watch.main(["--config", str(cfg), "--db", str(db), "--once", "--interval", "30"]) == 0
+    path = db.parent / "snapshot.json"
+    snap = json.loads(path.read_text(encoding="utf-8"))
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert snap["refresh_seconds"] == 30
+    assert snap["timezone"] is None
+    assert [a["name"] for a in snap["accounts"]] == ["p"]
+    (channel,) = snap["channels"]
+    assert (channel["name"], channel["status"]) == ("macos", "ok")
+    assert channel["last_ok"] is not None
+    assert [m["title"] for m in snap["meetings"]] == ["Kickoff"]
+
+
+def test_s1_3_ruta_configurada_en_export(tmp_path, monkeypatch):
+    target = tmp_path / "otro" / "estado.json"
+    cfg, db, _ = _setup_main(tmp_path, monkeypatch, f'[export]\nsnapshot = "{target}"\n')
+    watch.main(["--config", str(cfg), "--db", str(db), "--once"])
+    assert target.is_file()
+    assert not (db.parent / "snapshot.json").exists()
+
+
+def test_s1_3_timezone_configurada_se_publica(tmp_path, monkeypatch):
+    cfg, db, _ = _setup_main(tmp_path, monkeypatch)
+    cfg.write_text('timezone = "Europe/Madrid"\n' + ACCOUNT, encoding="utf-8")
+    watch.main(["--config", str(cfg), "--db", str(db), "--once"])
+    snap = json.loads((db.parent / "snapshot.json").read_text(encoding="utf-8"))
+    assert snap["timezone"] == "Europe/Madrid"
+
+
+def test_s7_1_con_snapshot_false_no_se_escribe_nada_y_los_avisos_son_los_de_antes(
+    tmp_path, monkeypatch, capsys
+):
+    cfg, db, notifier = _setup_main(tmp_path, monkeypatch, "[export]\nsnapshot = false\n")
+    assert watch.main(["--config", str(cfg), "--db", str(db), "--once"]) == 0
+    assert not list(tmp_path.rglob("*.json"))
+    assert [a.title for a in notifier.sent] == ["Reunión en 1 min"]
+    out = capsys.readouterr()
+    assert out.out.count("\n") == 1 and "[reminder] Reunión en 1 min — Kickoff" in out.out
+    assert out.err == ""
+
+
+def test_s1_5_si_el_ciclo_falla_no_se_escribe_y_se_conserva_el_anterior(
+    tmp_path, monkeypatch, capsys
+):
+    cfg, db, _ = _setup_main(tmp_path, monkeypatch)
+    path = db.parent / "snapshot.json"
+    path.write_text('{"previo": true}', encoding="utf-8")
+
+    def boom(*a, **k):
+        raise RuntimeError("ciclo roto")
+
+    monkeypatch.setattr(watch, "run_cycle", boom)
+    assert watch.main(["--config", str(cfg), "--db", str(db), "--once"]) == 0
+    assert path.read_text(encoding="utf-8") == '{"previo": true}'
+    assert "⚠ ciclo fallido: ciclo roto" in capsys.readouterr().err
+
+
+def test_s1_5_si_el_ciclo_falla_no_se_crea_el_archivo(tmp_path, monkeypatch):
+    cfg, db, _ = _setup_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(watch, "run_cycle", lambda *a, **k: 1 / 0)
+    watch.main(["--config", str(cfg), "--db", str(db), "--once"])
+    assert not (db.parent / "snapshot.json").exists()
+
+
+def test_s1_6_fallo_de_escritura_no_detiene_los_avisos_y_se_loguea_una_vez(
+    tmp_path, monkeypatch, capsys
+):
+    cfg, db, notifier = _setup_main(tmp_path, monkeypatch)
+    blocker = tmp_path / "archivo"
+    blocker.write_text("x", encoding="utf-8")
+    cfg.write_text(ACCOUNT + f'[export]\nsnapshot = "{blocker}/s.json"\n', encoding="utf-8")
+    assert watch.main(["--config", str(cfg), "--db", str(db), "--once"]) == 0
+    assert [a.title for a in notifier.sent] == ["Reunión en 1 min"]
+    out = capsys.readouterr().out
+    assert out.count("⚠ snapshot:") == 1
+
+
+def _publisher(path, logs):
+    return watch.SnapshotPublisher(path, log=logs.append)
+
+
+def test_s1_6_logs_solo_en_transiciones_de_la_publicacion(tmp_path):
+    logs = []
+    blocker = tmp_path / "archivo"
+    blocker.write_text("x", encoding="utf-8")
+    bad = _publisher(blocker / "s.json", logs)
+    for _ in range(3):
+        bad.publish(lambda: {"a": 1})
+    assert len(logs) == 1 and logs[0].startswith("⚠ snapshot:")
+
+    good_path = tmp_path / "ok" / "s.json"
+    pub = _publisher(good_path, logs := [])
+    pub.publish(lambda: {"a": 1})  # unknown → ok: sin log
+    assert logs == []
+    pub.path = blocker / "s.json"
+    pub.publish(lambda: {"a": 1})
+    pub.publish(lambda: {"a": 1})
+    pub.path = good_path
+    pub.publish(lambda: {"a": 2})
+    pub.publish(lambda: {"a": 3})
+    assert [line.split(":")[0] for line in logs] == ["⚠ snapshot", "✓ snapshot"]
+    assert json.loads(good_path.read_text(encoding="utf-8")) == {"a": 3}
+
+
+def test_s1_6_un_fallo_al_construir_tambien_cuenta_como_fallo_de_publicacion(tmp_path):
+    logs = []
+    pub = _publisher(tmp_path / "s.json", logs)
+    pub.publish(lambda: 1 / 0)
+    pub.publish(lambda: 1 / 0)
+    assert len(logs) == 1 and "division by zero" in logs[0]
+    assert not (tmp_path / "s.json").exists()

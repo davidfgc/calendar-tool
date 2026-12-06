@@ -39,3 +39,9 @@ calendars = ["primary"]
 # [notify.ntfy]
 # topic = "cal-cambia-esto-por-un-nombre-aleatorio"
 # server = "https://ntfy.sh"
+
+# --- Instantánea para otros programas (opcional) ---
+# calendar-watch escribe 'snapshot.json' en cada ciclo, por defecto junto a la base (--db).
+# [export]
+# snapshot = "~/.local/share/calendar-tool/snapshot.json"   # otra ruta
+# snapshot = false                                           # no publicar el archivo

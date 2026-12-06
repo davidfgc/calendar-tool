@@ -15,16 +15,17 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta, tzinfo
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .alerts import Alert, plan_alerts
 from .config import ConfigError, WatchConfig, load_config
 from .consolidate import dedupe
+from .snapshot import LOOKAHEAD, snapshot_from_store, write_snapshot
 from .store import DEFAULT_DB, Store
 
 DEFAULT_INTERVAL = 15
-LOOKAHEAD = timedelta(hours=48)
 SENT_RETENTION = timedelta(days=3)
 SYNC_LABEL = "com.calendar-tool.sync"
 WATCH_LABEL = "com.calendar-tool.watch"
@@ -86,6 +87,27 @@ class ChannelHealth:
             }
             for name, st in self.channels.items()
         ]
+
+
+class SnapshotPublisher:
+    """Escribe la instantánea y registra solo las transiciones ok↔error de la publicación."""
+
+    def __init__(self, path: str | Path, log: Callable[[str], None] = print) -> None:
+        self.path = Path(path)
+        self._log = log
+        self._failed = False
+
+    def publish(self, build: Callable[[], dict]) -> None:
+        try:
+            write_snapshot(self.path, build())
+        except Exception as exc:  # avisar tiene prioridad: nunca propaga
+            if not self._failed:
+                self._log(f"⚠ snapshot: no se pudo escribir {self.path}: {exc}")
+            self._failed = True
+            return
+        if self._failed:
+            self._log(f"✓ snapshot: escritura recuperada ({self.path})")
+        self._failed = False
 
 
 def _channel_name(notifier) -> str:
@@ -371,6 +393,14 @@ def main(argv: list[str] | None = None) -> int:
     store = Store(args.db)
     notifiers = build_notifiers(config)
     health = ChannelHealth.for_notifiers(notifiers)
+
+    def log(line: str) -> None:
+        print(line, flush=True)
+
+    publisher = None
+    if config.export.enabled:
+        target = config.export.path or Path(args.db).expanduser().parent / "snapshot.json"
+        publisher = SnapshotPublisher(target, log=log)
     try:
         while True:
             try:
@@ -382,9 +412,22 @@ def main(argv: list[str] | None = None) -> int:
                     notifiers,
                     now,
                     tz,
-                    log=lambda s: print(s, flush=True),
+                    log=log,
                     health=health,
                 )
+                if publisher:  # al final del ciclo exitoso, ya con el resultado de los envíos
+                    publisher.publish(
+                        partial(
+                            snapshot_from_store,
+                            store,
+                            now=now,
+                            account_names=[a.name for a in config.accounts],
+                            watch_cfg=config.watch,
+                            refresh_seconds=args.interval,
+                            timezone=config.timezone,
+                            channels=health,
+                        )
+                    )
             except Exception as exc:
                 print(f"⚠ ciclo fallido: {exc}", file=sys.stderr, flush=True)
             if args.once:

@@ -315,3 +315,68 @@ def test_helper_desde_el_store(tmp_path):
     assert [m["title"] for m in snap["meetings"]] == ["Retro"]
     assert snap["accounts"][0]["status"] == "ok"
     assert list(_validator().iter_errors(snap)) == []
+
+
+# --- escritura atómica (S1.1) y constante compartida --------------------------------
+
+
+def test_lookahead_tiene_una_sola_definicion():
+    from calendar_tool import snapshot, watch
+
+    assert watch.LOOKAHEAD is snapshot.LOOKAHEAD == timedelta(hours=48)
+
+
+def test_s1_1_escribe_json_con_permisos_600_y_sin_temporales(tmp_path):
+    from calendar_tool.snapshot import write_snapshot
+
+    target = tmp_path / "snapshot.json"
+    write_snapshot(target, {"a": 1})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 1}
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["snapshot.json"]
+    write_snapshot(target, {"a": 2})  # sustituye y mantiene permisos
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 2}
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_s1_1_un_fallo_antes_de_replace_conserva_el_anterior_sin_temporales(tmp_path, monkeypatch):
+    import os
+
+    from calendar_tool.snapshot import write_snapshot
+
+    target = tmp_path / "snapshot.json"
+    write_snapshot(target, {"a": 1})
+    before = target.read_bytes()
+
+    def boom(src, dst):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError, match="disco lleno"):
+        write_snapshot(target, {"a": 2})
+    assert target.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["snapshot.json"]
+
+
+def test_s1_1_el_temporal_nace_con_permisos_600(tmp_path, monkeypatch):
+    import os
+
+    from calendar_tool.snapshot import write_snapshot
+
+    seen = []
+    real = os.replace
+
+    def spy(src, dst):
+        seen.append(os.stat(src).st_mode & 0o777)
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    write_snapshot(tmp_path / "s.json", {})
+    assert seen == [0o600]
+
+
+def test_s1_1_crea_el_directorio_si_falta(tmp_path):
+    from calendar_tool.snapshot import write_snapshot
+
+    write_snapshot(tmp_path / "a" / "b" / "s.json", {})
+    assert (tmp_path / "a" / "b" / "s.json").is_file()

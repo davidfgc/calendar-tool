@@ -7,7 +7,11 @@ archivos. Las fechas van en UTC, ISO 8601 con precisión de segundos y terminada
 
 from __future__ import annotations
 
+import json
+import os
+import tempfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from .alerts import _MAX_ERROR, _is_meeting, _meeting_key
 from .config import WatchConfig
@@ -128,3 +132,25 @@ def snapshot_from_store(
         timezone=timezone,
         channels=channels,
     )
+
+
+def write_snapshot(path: str | Path, snapshot: dict) -> None:
+    """Escribe el JSON de forma atómica: temporal en el mismo directorio, fsync y replace.
+
+    El temporal nace con permisos 600 (`mkstemp`). Si algo falla, el archivo anterior queda
+    intacto y el temporal se elimina.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(snapshot, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise

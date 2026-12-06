@@ -32,6 +32,14 @@ class NtfyConfig:
     server: str = "https://ntfy.sh"
 
 
+@dataclass(frozen=True)
+class ExportConfig:
+    """Publicación de la instantánea (tabla opcional [export])."""
+
+    enabled: bool = True
+    path: str | None = None  # None → `snapshot.json` junto a la base
+
+
 @dataclass
 class Config:
     accounts: list[Account]
@@ -39,6 +47,22 @@ class Config:
     output_format: str = DEFAULT_OUTPUT_FORMAT
     watch: WatchConfig = field(default_factory=WatchConfig)
     ntfy: NtfyConfig | None = None
+    export: ExportConfig = field(default_factory=ExportConfig)
+
+
+def _parse_export(raw: object) -> ExportConfig:
+    if raw is None:
+        return ExportConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError("[export] debe ser una tabla.")
+    value = raw.get("snapshot")
+    if value is None:
+        return ExportConfig()
+    if value is False:
+        return ExportConfig(enabled=False)
+    if isinstance(value, str) and value:
+        return ExportConfig(path=str(Path(value).expanduser()))
+    raise ConfigError("export.snapshot debe ser una ruta (texto no vacío) o false")
 
 
 def _parse_ntfy(notify: object) -> NtfyConfig | None:
@@ -140,4 +164,5 @@ def load_config(path: str | Path) -> Config:
         output_format=output_format,
         watch=_parse_watch(data.get("watch")),
         ntfy=_parse_ntfy(data.get("notify")),
+        export=_parse_export(data.get("export")),
     )
