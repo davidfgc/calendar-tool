@@ -1,0 +1,64 @@
+{
+  "schema": "calendar-tool.snapshot",
+  "version": 1,
+  "generated_at": "2026-12-08T14:03:15Z",
+  "refresh_seconds": 15,
+  "timezone": "America/Los_Angeles",
+  "reminders_minutes": [5, 1],
+  "accounts": [
+    {
+      "name": "baires",
+      "status": "stale",
+      "last_success": null,
+      "last_error": null
+    },
+    {
+      "name": "work",
+      "status": "ok",
+      "last_success": "2026-12-08T14:02:01Z",
+      "last_error": null
+    },
+    {
+      "name": "zoox",
+      "status": "error",
+      "last_success": "2026-12-08T13:20:00Z",
+      "last_error": "invalid_grant: Token has been expired or revoked."
+    }
+  ],
+  "meetings": [
+    {
+      "id": "abc123@google.com@1765202400",
+      "title": "Retro",
+      "start": "2026-12-08T15:00:00Z",
+      "end": "2026-12-08T15:30:00Z",
+      "accounts": ["baires", "work", "zoox"],
+      "join_url": "https://meet.google.com/abc-defg-hij",
+      "busy": true
+    },
+    {
+      "id": "def456@google.com@1765209600",
+      "title": "Almuerzo",
+      "start": "2026-12-08T17:00:00Z",
+      "end": "2026-12-08T18:00:00Z",
+      "accounts": ["work"],
+      "join_url": null,
+      "busy": false
+    }
+  ],
+  "channels": [
+    {
+      "name": "macos",
+      "status": "ok",
+      "last_ok": "2026-12-08T14:01:00Z",
+      "last_error": null,
+      "error_since": null
+    },
+    {
+      "name": "ntfy",
+      "status": "error",
+      "last_ok": "2026-12-08T13:50:06Z",
+      "last_error": "HTTP Error 502: Bad Gateway",
+      "error_since": "2026-12-08T13:59:11Z"
+    }
+  ]
+}

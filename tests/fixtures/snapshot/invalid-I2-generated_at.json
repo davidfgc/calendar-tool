@@ -1,0 +1,17 @@
+{
+  "schema": "calendar-tool.snapshot",
+  "version": 1,
+  "refresh_seconds": 15,
+  "timezone": null,
+  "accounts": [],
+  "meetings": [],
+  "channels": [
+    {
+      "name": "macos",
+      "status": "unknown",
+      "last_ok": null,
+      "last_error": null,
+      "error_since": null
+    }
+  ]
+}

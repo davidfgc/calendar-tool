@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:calendar-tool:snapshot:v1",
+  "title": "calendar-tool snapshot v1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema",
+    "version",
+    "generated_at",
+    "refresh_seconds",
+    "timezone",
+    "accounts",
+    "meetings",
+    "channels"
+  ],
+  "properties": {
+    "schema": { "const": "calendar-tool.snapshot" },
+    "version": { "const": 1 },
+    "generated_at": { "$ref": "#/$defs/utc_datetime" },
+    "refresh_seconds": { "type": "integer", "minimum": 1 },
+    "timezone": { "type": ["string", "null"], "minLength": 1 },
+    "reminders_minutes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 1 }
+    },
+    "accounts": { "type": "array", "items": { "$ref": "#/$defs/account" } },
+    "meetings": { "type": "array", "items": { "$ref": "#/$defs/meeting" } },
+    "channels": { "type": "array", "items": { "$ref": "#/$defs/channel" } }
+  },
+  "$defs": {
+    "utc_datetime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+    },
+    "utc_datetime_or_null": {
+      "oneOf": [{ "$ref": "#/$defs/utc_datetime" }, { "type": "null" }]
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name", "status", "last_success", "last_error"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["ok", "stale", "error"] },
+        "last_success": { "$ref": "#/$defs/utc_datetime_or_null" },
+        "last_error": { "type": ["string", "null"] }
+      }
+    },
+    "meeting": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "title", "start", "end", "accounts", "join_url", "busy"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "start": { "$ref": "#/$defs/utc_datetime" },
+        "end": { "$ref": "#/$defs/utc_datetime" },
+        "accounts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "join_url": {
+          "oneOf": [{ "type": "string", "pattern": "^https://" }, { "type": "null" }]
+        },
+        "busy": { "type": "boolean" }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name", "status", "last_ok", "last_error", "error_since"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["ok", "error", "unknown"] },
+        "last_ok": { "$ref": "#/$defs/utc_datetime_or_null" },
+        "last_error": { "type": ["string", "null"] },
+        "error_since": { "$ref": "#/$defs/utc_datetime_or_null" }
+      }
+    }
+  }
+}

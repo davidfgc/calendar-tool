@@ -1,0 +1,32 @@
+{
+  "schema": "calendar-tool.snapshot",
+  "version": 1,
+  "generated_at": "2026-12-08T14:03:15Z",
+  "refresh_seconds": 15,
+  "timezone": null,
+  "accounts": [],
+  "meetings": [
+    {
+      "id": "abc123@google.com@1765202400",
+      "title": "Retro",
+      "start": "mañana a las 3",
+      "end": "2026-12-08T15:30:00Z",
+      "accounts": [
+        "baires",
+        "work",
+        "zoox"
+      ],
+      "join_url": "https://meet.google.com/abc-defg-hij",
+      "busy": true
+    }
+  ],
+  "channels": [
+    {
+      "name": "macos",
+      "status": "unknown",
+      "last_ok": null,
+      "last_error": null,
+      "error_since": null
+    }
+  ]
+}

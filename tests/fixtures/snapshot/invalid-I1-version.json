@@ -1,0 +1,18 @@
+{
+  "schema": "calendar-tool.snapshot",
+  "version": 2,
+  "generated_at": "2026-12-08T14:03:15Z",
+  "refresh_seconds": 15,
+  "timezone": null,
+  "accounts": [],
+  "meetings": [],
+  "channels": [
+    {
+      "name": "macos",
+      "status": "unknown",
+      "last_ok": null,
+      "last_error": null,
+      "error_since": null
+    }
+  ]
+}
