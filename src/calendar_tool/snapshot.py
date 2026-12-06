@@ -134,6 +134,11 @@ def snapshot_from_store(
     )
 
 
+def dumps_snapshot(snapshot: dict) -> str:
+    """Formato único del JSON publicado y del que imprime `calendar-tool snapshot`."""
+    return json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n"
+
+
 def write_snapshot(path: str | Path, snapshot: dict) -> None:
     """Escribe el JSON de forma atómica: temporal en el mismo directorio, fsync y replace.
 
@@ -146,11 +151,57 @@ def write_snapshot(path: str | Path, snapshot: dict) -> None:
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(snapshot, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
+            handle.write(dumps_snapshot(snapshot))
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def main(argv: list[str]) -> int:
+    """`calendar-tool snapshot`: imprime la instantánea sin escribir archivos ni usar la red."""
+    import argparse
+    import sys
+
+    from .config import ConfigError, load_config
+    from .store import DEFAULT_DB
+    from .watch import DEFAULT_INTERVAL, ChannelHealth, build_notifiers
+
+    parser = argparse.ArgumentParser(
+        prog="calendar-tool snapshot",
+        description="Imprime la instantánea (el JSON que publica calendar-watch) sin escribir "
+        "ningún archivo. Los canales salen en 'unknown': este proceso no ha enviado avisos.",
+    )
+    parser.add_argument("--config", required=True, help="Archivo de cuentas.")
+    parser.add_argument("--db", default=str(DEFAULT_DB), help="Base SQLite de calendar-tool.")
+    args = parser.parse_args(argv)
+
+    try:
+        config = load_config(args.config)
+    except ConfigError as exc:
+        print(f"Error de configuración: {exc}", file=sys.stderr)
+        return 2
+
+    now = datetime.now(UTC)
+    common = dict(
+        now=now,
+        account_names=[a.name for a in config.accounts],
+        watch_cfg=config.watch,
+        # calendar-watch publica con su --interval; aquí se usa su valor por defecto.
+        refresh_seconds=DEFAULT_INTERVAL,
+        timezone=config.timezone,
+        channels=ChannelHealth.for_notifiers(build_notifiers(config)),
+    )
+    db = Path(args.db).expanduser()
+    if db.is_file():
+        store = Store(db)
+        try:
+            snapshot = snapshot_from_store(store, **common)
+        finally:
+            store.close()
+    else:  # sin base todavía: no se crea, se imprime vacía
+        snapshot = build_snapshot(meetings=[], statuses=[], **common)
+    sys.stdout.write(dumps_snapshot(snapshot))
+    return 0

@@ -164,6 +164,11 @@ ni las reglas de filtro y deduplicación.
 si no, `error` cuando hay un error registrado y `stale` en otro caso. El estado de los
 canales vive en memoria: tras reiniciar `calendar-watch`, vuelve a `unknown`.
 
+Para revisar el estado a mano, `uv run calendar-tool snapshot --config accounts.toml [--db RUTA]`
+imprime el mismo JSON en la terminal con la misma función de construcción, sin escribir
+ningún archivo ni usar la red. Los canales salen en `unknown` (ese proceso no ha enviado
+avisos) y `refresh_seconds` es el valor por defecto de `calendar-watch` (15).
+
 **Versionado.** Agregar campos opcionales no cambia la versión; quitar un campo o cambiar su
 significado pasa a `version: 2`. Quien consume ignora los campos desconocidos. El esquema
 (JSON Schema draft 2020-12) está en `src/calendar_tool/schemas/snapshot-v1.schema.json`.

@@ -38,7 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "subcomandos:\n"
             "  calendar-tool sync   guarda en SQLite los eventos de las próximas horas\n"
-            "                       (ver: calendar-tool sync --help)"
+            "                       (ver: calendar-tool sync --help)\n"
+            "  calendar-tool snapshot   imprime la instantánea JSON de calendar-watch\n"
+            "                       (ver: calendar-tool snapshot --help)"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -183,6 +185,11 @@ def main(argv: list[str] | None = None) -> int:
         from .sync import main as sync_main
 
         return sync_main(argv[1:])
+
+    if argv[:1] == ["snapshot"]:
+        from .snapshot import main as snapshot_main
+
+        return snapshot_main(argv[1:])
 
     parser = build_parser()
     args = parser.parse_args(argv)
