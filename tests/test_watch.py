@@ -56,7 +56,8 @@ def test_ciclo_misma_reunion_en_dos_cuentas_avisa_una_vez_y_no_es_conflicto(tmp_
     notifier = FakeNotifier()
     logs = []
 
-    alerts = watch.run_cycle(store, WatchConfig(), [notifier], NOW, TZ, log=logs.append)
+    cfg = WatchConfig(reminders=(10, 1))
+    alerts = watch.run_cycle(store, cfg, [notifier], NOW, TZ, log=logs.append)
 
     assert [a.title for a in alerts] == ["Reunión en 10 min"]
     assert notifier.sent[0].message == "Kickoff · 13:00 · cliente, trabajo"
@@ -65,9 +66,7 @@ def test_ciclo_misma_reunion_en_dos_cuentas_avisa_una_vez_y_no_es_conflicto(tmp_
     ]
     # El siguiente ciclo no repite.
     assert (
-        watch.run_cycle(
-            store, WatchConfig(), [notifier], NOW + timedelta(seconds=15), TZ, log=logs.append
-        )
+        watch.run_cycle(store, cfg, [notifier], NOW + timedelta(seconds=15), TZ, log=logs.append)
         == []
     )
     assert len(notifier.sent) == 1
@@ -140,7 +139,12 @@ def _load(tmp_path, extra=""):
 
 
 def test_watch_por_defecto(tmp_path):
-    assert _load(tmp_path).watch == WatchConfig(reminders=(10, 1), stale_after_minutes=15)
+    assert _load(tmp_path).watch == WatchConfig(reminders=(5, 1), stale_after_minutes=15)
+
+
+def test_watch_reminders_anteriores_siguen_configurables(tmp_path):
+    cfg = _load(tmp_path, "[watch]\nreminders = [10, 1]\n")
+    assert cfg.watch.reminders == (10, 1)
 
 
 def test_watch_personalizado(tmp_path):

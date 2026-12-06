@@ -20,7 +20,7 @@ class ConfigError(Exception):
 class WatchConfig:
     """Ajustes de calendar-watch (tabla opcional [watch])."""
 
-    reminders: tuple[int, ...] = (10, 1)
+    reminders: tuple[int, ...] = (5, 1)
     stale_after_minutes: int = 15
 
 

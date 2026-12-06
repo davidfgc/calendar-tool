@@ -112,7 +112,7 @@ uv run calendar-tool sync --config "$PWD/accounts.toml" --hours 24 --db /ruta/ca
 Comando aparte que lee la base SQLite (la llena `calendar-tool sync`) y avisa con una
 notificación de macOS con sonido:
 
-- **Recordatorios** 10 y 1 minuto antes de cada reunión, con el enlace (Meet/Zoom/Teams)
+- **Recordatorios** 5 y 1 minuto antes de cada reunión, con el enlace (Meet/Zoom/Teams)
   cuando existe; al pulsar la notificación se abre (requiere `terminal-notifier`; sin él
   se usa `osascript`).
 - **Conflictos** entre reuniones que se solapan, una sola vez por conflicto.
@@ -130,7 +130,7 @@ cada canal y termina). Ajustes opcionales en `accounts.toml`:
 
 ```toml
 [watch]
-reminders = [10, 1]        # minutos antes
+reminders = [5, 1]         # minutos antes
 stale_after_minutes = 15
 ```
 
