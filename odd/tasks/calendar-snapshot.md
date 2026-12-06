@@ -355,6 +355,44 @@ Cada uno parte del mínimo y cambia solo lo indicado; cada uno es un fixture que
 | I6 | `"meetings": {}` | `meetings` debe ser un array |
 | I7 | `"schema": "otra-herramienta.snapshot"` | `schema` es la constante `"calendar-tool.snapshot"` |
 
+## Tasks
+
+Cada tarea es una unidad revisable (≤ ~400 líneas cambiadas) con sus tests y docs en el mismo commit. Dependencias: CT1 es independiente; CT2 → CT3 → CT4 → CT5 → CT6 → CT7. **El PR se abre solo con la aprobación del usuario; no hay push.**
+
+| ID | Specs | Qué | Depende de | Ruta | Commit |
+|---|---|---|---|---|---|
+| CT1 | S5 | Recordatorios por defecto `(5, 1)` en `config.py`, README, `accounts.example.toml` y test del default | — | inline | `feat(watch): recordatorios por defecto a 5 y 1 minutos` (pendiente) |
+| CT2 | S4 | Nombre por canal en los notificadores (`--test` lo imprime) y arreglo B en `run_cycle`: marcas por canal, marcas base al entregar todos, un intento por canal y ciclo, logs en transiciones. Commit propio porque cambia las marcas guardadas en `sent_alerts` | CT1 | inline | `fix(watch): entrega por canal para no perder avisos si un canal falla` (pendiente) |
+| CT3 | S3 | Salud de canales en memoria (`unknown`/`ok`/`error`, `last_ok`, `last_error`, `error_since`) alimentada por `run_cycle` | CT2 | inline | `feat(watch): salud de los canales de aviso en memoria` (pendiente) |
+| CT4 | S1.7–S1.15, S2.1–S2.3 | Esquema `snapshot-v1.schema.json`, construcción pura de la instantánea, `jsonschema` como dependencia de desarrollo (cambia `uv.lock`), fixtures válidos/inválidos y `tests/test_snapshot.py` | CT3 | inline | `feat(snapshot): esquema JSON v1 y construcción de la instantánea` (pendiente) |
+| CT5 | S1.1–S1.6, S2.4, S7 | Escritura atómica al final del ciclo (también `--once`), tabla `[export]`, plantilla y sección del contrato en el README | CT4 | inline | `feat(watch): publicar snapshot.json de forma atómica en cada ciclo` (pendiente) |
+| CT6 | S6 | **Opcional.** Subcomando `calendar-tool snapshot` que imprime la instantánea | CT5 | inline | `feat(cli): subcomando snapshot para imprimir la instantánea` (pendiente) |
+| CT7 | todas | Cierre: Log de este registro, verificación (`uv run pytest`, `uv run ruff check`, `uv run ruff format --check`, un `calendar-watch --once` real que produzca un archivo válido) y borrador de la descripción del PR (sin push) | CT6 (o CT5 si se omite CT6) | inline | `docs(odd): cerrar el registro calendar-snapshot` (pendiente) |
+
+## Pruebas
+
+- **Herramientas:** `uv run pytest`, `uv run ruff check`, `uv run ruff format --check`.
+- **Archivos:** `tests/test_watch.py` (default de recordatorios, arreglo B, salud de canales, escritura en el ciclo); `tests/test_config.py` (tabla `[export]`: ruta, `false`, tipos inválidos); nuevo `tests/test_snapshot.py` (construcción, esquema, fixtures); si se hace CT6, la prueba del subcomando.
+- **Reloj falso:** `now` se inyecta en `run_cycle` y en la construcción; ninguna prueba depende de la hora real ni de `sleep`.
+- **`FakeNotifier`:** con `name` y modo de fallo por canal (siempre, N veces, alternado) y contador de intentos, para comprobar reintentos, "un intento por canal y ciclo" y logs en transiciones.
+- **Sistema de archivos:** todo en `tmp_path` (base, snapshot, `sent_alerts`); permisos con `stat`; el fallo de escritura se simula con un destino no escribible o parcheando `os.replace`.
+- **Esquema:** fixtures válidos pasan y cada inválido (I1–I7) falla con `jsonschema`; la salida real de la construcción también valida. Los patrones del esquema evitan depender de un `FormatChecker`.
+- **Conjunto exacto de claves:** la salida real tiene exactamente las claves del contrato en raíz, cuenta, reunión y canal; se prueba con `reminders_minutes` presente y con él ausente donde aplique.
+- **Preservar:** `calendar-tool` sin subcomando, `sync` y `launchd` se prueban sin cambios.
+- **Manual (CT7):** `calendar-watch --once` real y validación del archivo resultante contra el esquema.
+
+## Riesgos
+
+| # | Riesgo | Mitigación |
+|---|---|---|
+| R1 | El archivo expone títulos de reuniones | Mismo nivel que `calendar.db`: carpeta del usuario y permisos `600` |
+| R2 | Un lector ve el archivo a medio escribir | Escritura atómica (temporal en el mismo directorio + `fsync` + `os.replace`) |
+| R3 | El contrato cambia y rompe a un lector en silencio | `version`, esquema validado por tests, y el lector (Betty) muestra "formato no reconocido" si no valida |
+| R4 | Un canal caído por horas se reintenta cada 15 s (conflictos y cuentas sin actualizar no vencen solas) | Costo aceptado: llamada barata; la falla se ve en `channels` |
+| R5 | Cambia el formato de marcas en `sent_alerts` (`#<canal>`) | Las marcas antiguas siguen siendo válidas; retención de 3 días (`SENT_RETENTION`); commit propio (CT2) |
+| R6 | ntfy no está configurado en el `accounts.toml` real hoy | `channels` solo lista `macos` hasta configurarlo; es un paso de operación en el registro de Betty |
+| R7 | Un fallo de publicación pasa inadvertido | El log se emite en las transiciones ok↔error; los avisos no se detienen (S1.6) |
+
 ## Log
 
 - **L1** (petición del usuario, calendar-tool): "**En calendar-tool** (su propio repo, rama y PR; debe ser útil aunque Betty no exista):
