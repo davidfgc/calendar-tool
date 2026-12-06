@@ -15,13 +15,13 @@ Origen: [AD-04](/Users/dfg/dev/3_pruna/agents/betty/docs/arquitectura/04-integra
 
 **Aceptación** (verificable al cerrar; detalle en Specs):
 
-- [ ] `calendar-watch --once` produce un `snapshot.json` válido contra el esquema, con permisos `600`, junto a `--db`.
-- [ ] La salida real y los fixtures válidos pasan el esquema; los inválidos fallan. El conjunto exacto de claves está probado.
-- [ ] Un canal que falla se reintenta mientras el aviso siga vigente; el que funcionó no repite; el de 5 min se convierte en el de 1 min.
-- [ ] `channels` refleja `unknown`/`ok`/`error` y `error_since`.
-- [ ] Los recordatorios por defecto son 5 y 1 en código, README, plantilla y test.
-- [ ] Con `[export] snapshot = false`, `calendar-watch` se comporta como antes.
-- [ ] README documenta el contrato; `uv run pytest`, `uv run ruff check` y `uv run ruff format --check` pasan.
+- [x] `calendar-watch --once` produce un `snapshot.json` válido contra el esquema, con permisos `600`, junto a `--db`.
+- [x] La salida real y los fixtures válidos pasan el esquema; los inválidos fallan. El conjunto exacto de claves está probado.
+- [x] Un canal que falla se reintenta mientras el aviso siga vigente; el que funcionó no repite; el de 5 min se convierte en el de 1 min.
+- [x] `channels` refleja `unknown`/`ok`/`error` y `error_since`.
+- [x] Los recordatorios por defecto son 5 y 1 en código, README, plantilla y test.
+- [x] Con `[export] snapshot = false`, `calendar-watch` se comporta como antes.
+- [x] README documenta el contrato; `uv run pytest`, `uv run ruff check` y `uv run ruff format --check` pasan.
 
 ## Specs
 
@@ -361,13 +361,13 @@ Cada tarea es una unidad revisable (≤ ~400 líneas cambiadas) con sus tests y 
 
 | ID | Specs | Qué | Depende de | Ruta | Commit |
 |---|---|---|---|---|---|
-| CT1 | S5 | Recordatorios por defecto `(5, 1)` en `config.py`, README, `accounts.example.toml` y test del default | — | inline | `feat(watch): recordatorios por defecto a 5 y 1 minutos` (pendiente) |
-| CT2 | S4 | Nombre por canal en los notificadores (`--test` lo imprime) y arreglo B en `run_cycle`: marcas por canal, marcas base al entregar todos, un intento por canal y ciclo, logs en transiciones. Commit propio porque cambia las marcas guardadas en `sent_alerts` | CT1 | inline | `fix(watch): entrega por canal para no perder avisos si un canal falla` (pendiente) |
-| CT3 | S3 | Salud de canales en memoria (`unknown`/`ok`/`error`, `last_ok`, `last_error`, `error_since`) alimentada por `run_cycle` | CT2 | inline | `feat(watch): salud de los canales de aviso en memoria` (pendiente) |
-| CT4 | S1.7–S1.15, S2.1–S2.3 | Esquema `snapshot-v1.schema.json`, construcción pura de la instantánea, `jsonschema` como dependencia de desarrollo (cambia `uv.lock`), fixtures válidos/inválidos y `tests/test_snapshot.py` | CT3 | inline | `feat(snapshot): esquema JSON v1 y construcción de la instantánea` (pendiente) |
-| CT5 | S1.1–S1.6, S2.4, S7 | Escritura atómica al final del ciclo (también `--once`), tabla `[export]`, plantilla y sección del contrato en el README | CT4 | inline | `feat(watch): publicar snapshot.json de forma atómica en cada ciclo` (pendiente) |
-| CT6 | S6 | **Opcional.** Subcomando `calendar-tool snapshot` que imprime la instantánea | CT5 | inline | `feat(cli): subcomando snapshot para imprimir la instantánea` (pendiente) |
-| CT7 | todas | Cierre: Log de este registro, verificación (`uv run pytest`, `uv run ruff check`, `uv run ruff format --check`, un `calendar-watch --once` real que produzca un archivo válido) y borrador de la descripción del PR (sin push) | CT6 (o CT5 si se omite CT6) | inline | `docs(odd): cerrar el registro calendar-snapshot` (pendiente) |
+| CT1 | S5 | Recordatorios por defecto `(5, 1)` en `config.py`, README, `accounts.example.toml` y test del default | — | inline | `feat(watch): recordatorios por defecto a 5 y 1 minutos` `0a8b008` |
+| CT2 | S4 | Nombre por canal en los notificadores (`--test` lo imprime) y arreglo B en `run_cycle`: marcas por canal, marcas base al entregar todos, un intento por canal y ciclo, logs en transiciones. Commit propio porque cambia las marcas guardadas en `sent_alerts` | CT1 | inline | `fix(watch): entrega por canal para no perder avisos si un canal falla` `e5b656d` |
+| CT3 | S3 | Salud de canales en memoria (`unknown`/`ok`/`error`, `last_ok`, `last_error`, `error_since`) alimentada por `run_cycle` | CT2 | inline | `feat(watch): salud de los canales de aviso en memoria` `d6b818d` |
+| CT4 | S1.7–S1.15, S2.1–S2.3 | Esquema `snapshot-v1.schema.json`, construcción pura de la instantánea, `jsonschema` como dependencia de desarrollo (cambia `uv.lock`), fixtures válidos/inválidos y `tests/test_snapshot.py` | CT3 | inline | `feat(snapshot): esquema JSON v1 y construcción de la instantánea` `e1a63d8` |
+| CT5 | S1.1–S1.6, S2.4, S7 | Escritura atómica al final del ciclo (también `--once`), tabla `[export]`, plantilla y sección del contrato en el README | CT4 | inline | `feat(watch): publicar snapshot.json de forma atómica en cada ciclo` `0f8e392` |
+| CT6 | S6 | **Opcional.** Subcomando `calendar-tool snapshot` que imprime la instantánea | CT5 | inline | `feat(cli): subcomando snapshot para imprimir la instantánea` `05aea81` |
+| CT7 | todas | Cierre: Log de este registro, verificación (`uv run pytest`, `uv run ruff check`, `uv run ruff format --check`, un `calendar-watch --once` real que produzca un archivo válido) y borrador de la descripción del PR (sin push) | CT6 (o CT5 si se omite CT6) | inline | `docs(odd): cerrar el registro calendar-snapshot` (este commit) |
 
 ## Pruebas
 
@@ -409,3 +409,17 @@ Cada tarea es una unidad revisable (≤ ~400 líneas cambiadas) con sus tests y 
   - `$id` del esquema: `urn:calendar-tool:snapshot:v1` (URI absoluta sin depender de un dominio publicado).
   - La medición de valor vive en Betty; ntfy se configura como paso de operación en el registro de Betty.
 - **L3** (aceptación de AD-04, repositorio de Betty): commits `c9ed9dd` ("docs(arquitectura): aceptar AD-04 y proponer el arreglo de la alarma perdida") y `56a08f9` ("docs: aprobar el arreglo por canal y pasar los recordatorios a 5 y 1 min").
+- **L4** (2026-12-05, implementación): CT1 `0a8b008`, CT2 `e5b656d`, CT3 `d6b818d`, CT4 `e1a63d8`, CT5 `0f8e392`, CT6 `05aea81`. Cada tarea con test-first (RED observado antes de implementar) y su commit propio.
+  - Verificación final: `uv run pytest -q` → 182 passed; `uv run ruff check .` y `uv run ruff format --check .` limpios; `grep -ri betty` sobre `src`, `tests`, README y plantilla sin resultados (S7.3).
+  - `calendar-watch --once` se probó con `main(["--once", …])` sobre bases en `tmp_path` (archivo junto a `--db`, permisos `600`, `channels` del mismo ciclo). No se corrió contra la base real para no mandar avisos reales ni tocar `sent_alerts` del servicio en uso.
+  - `calendar-tool snapshot` contra la base real (solo lectura): instantánea válida contra el esquema, `reminders_minutes` `[5, 1]`, `timezone` `America/Los_Angeles`, 4 cuentas en `ok`, un solo canal (`macos`, porque ntfy no está configurado).
+  - **Ojo al desplegar:** el LaunchAgent `com.calendar-tool.watch` corre `uv run --directory` sobre esta copia de trabajo. El proceso actual (arrancado el 2026-11-24) sigue con el código anterior en memoria; al reiniciarse usará el de la rama que esté activa. Reiniciarlo con esta rama es la puesta en marcha de este cambio y la decide el usuario.
+- **L5** (borrador de la descripción del PR; se abre solo con la aprobación del usuario):
+  > **feat: instantánea publicada, entrega por canal y recordatorios a 5 y 1 min**
+  >
+  > - `calendar-watch` publica en cada ciclo `snapshot.json` (contrato v1, JSON Schema en `src/calendar_tool/schemas/`), de forma atómica y con permisos `600`. Ruta configurable con `[export] snapshot`; `false` lo desactiva.
+  > - Arreglo de la alarma perdida: cada canal tiene su marca de entrega; el aviso se cierra cuando lo entregaron todos y el canal que falló se reintenta mientras el aviso siga vigente. Un canal caído no suma sus tiempos de espera y solo se registra al cambiar de estado.
+  > - Salud de los canales (`unknown`/`ok`/`error`, desde cuándo falla) en la instantánea.
+  > - Recordatorios por defecto a 5 y 1 min (antes 10 y 1).
+  > - Nuevo `calendar-tool snapshot` para ver la instantánea en la terminal.
+  > - `jsonschema` como dependencia de desarrollo. Tests: 182 passed; ruff limpio.
