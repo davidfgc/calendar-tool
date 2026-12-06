@@ -13,8 +13,8 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
-from datetime import datetime, timedelta, tzinfo
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -31,34 +31,61 @@ WATCH_LABEL = "com.calendar-tool.watch"
 
 
 class ChannelState:
-    """Estado en memoria de un canal. CT3 añadirá last_ok, last_error y error_since."""
+    """Estado en memoria de un canal de aviso (fechas en UTC)."""
 
     def __init__(self) -> None:
         self.status = "unknown"  # unknown | ok | error
+        self.last_ok: datetime | None = None
+        self.last_error: str | None = None  # se conserva tras recuperarse
+        self.error_since: datetime | None = None  # solo mientras status == "error"
 
 
 class ChannelHealth:
     """Estado por canal entre ciclos (en memoria; lo crea `main` y vive todo el proceso)."""
 
-    def __init__(self) -> None:
+    def __init__(self, names: Iterable[str] = ()) -> None:
         self.channels: dict[str, ChannelState] = {}
+        for name in names:
+            self._state(name)
+
+    @classmethod
+    def for_notifiers(cls, notifiers: list) -> ChannelHealth:
+        return cls(_channel_name(n) for n in notifiers)
 
     def _state(self, name: str) -> ChannelState:
         return self.channels.setdefault(name, ChannelState())
 
-    def record_ok(self, name: str) -> bool:
+    def record_ok(self, name: str, now: datetime) -> bool:
         """Registra un envío correcto. Devuelve True si el canal se recuperó (error → ok)."""
         state = self._state(name)
         recovered = state.status == "error"
         state.status = "ok"
+        state.last_ok = now.astimezone(UTC)
+        state.error_since = None
         return recovered
 
-    def record_error(self, name: str) -> bool:
+    def record_error(self, name: str, error: object, now: datetime) -> bool:
         """Registra un fallo. Devuelve True si es una transición (primer error u ok → error)."""
         state = self._state(name)
         changed = state.status != "error"
         state.status = "error"
+        state.last_error = str(error)
+        if changed:
+            state.error_since = now.astimezone(UTC)
         return changed
+
+    def as_list(self) -> list[dict]:
+        """Canales en el orden configurado, con name, status, last_ok, last_error, error_since."""
+        return [
+            {
+                "name": name,
+                "status": st.status,
+                "last_ok": st.last_ok,
+                "last_error": st.last_error,
+                "error_since": st.error_since,
+            }
+            for name, st in self.channels.items()
+        ]
 
 
 def _channel_name(notifier) -> str:
@@ -111,12 +138,12 @@ def run_cycle(
             except Exception as exc:  # un canal roto no debe bloquear a los demás
                 failed.add(name)
                 all_delivered = False
-                if health.record_error(name):
+                if health.record_error(name, exc, now):
                     log(f"⚠ {name}: {exc}")
                 continue
             store.mark_sent(channel_mark, sent_at=now)
             sent_now = True
-            if health.record_ok(name):
+            if health.record_ok(name, now):
                 log(f"✓ {name}: recuperado")
         if all_delivered:
             for key in alert.marks:
@@ -343,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
 
     store = Store(args.db)
     notifiers = build_notifiers(config)
-    health = ChannelHealth()
+    health = ChannelHealth.for_notifiers(notifiers)
     try:
         while True:
             try:

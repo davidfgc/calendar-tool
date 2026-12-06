@@ -261,6 +261,116 @@ def test_s7_4_marca_base_antigua_del_de_5_no_bloquea_el_de_1(tmp_path):
     assert [a.title for a in alerts] == ["Reunión en 1 min"]
 
 
+# --- salud de los canales (S3) -------------------------------------------------------
+
+T0 = datetime(2026, 6, 29, 10, 0, tzinfo=UTC)
+
+
+def _row(health, name):
+    return next(r for r in health.as_list() if r["name"] == name)
+
+
+def _null_row(name):
+    return {
+        "name": name,
+        "status": "unknown",
+        "last_ok": None,
+        "last_error": None,
+        "error_since": None,
+    }
+
+
+def test_s3_1_un_canal_por_notificador_configurado(tmp_path):
+    from calendar_tool.config import NtfyConfig
+
+    topic = "cal-7f3k9q2m8x1v4b6n0zt"
+    solo_mac = watch.build_notifiers(_cfg_ntfy(None))
+    con_ntfy = watch.build_notifiers(_cfg_ntfy(NtfyConfig(topic=topic, server="https://ntfy.sh")))
+    assert [r["name"] for r in watch.ChannelHealth.for_notifiers(solo_mac).as_list()] == ["macos"]
+    health = watch.ChannelHealth.for_notifiers(con_ntfy)
+    assert [r["name"] for r in health.as_list()] == ["macos", "ntfy"]
+
+
+def _cfg_ntfy(ntfy):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(ntfy=ntfy)
+
+
+def test_s3_2_sin_intentos_es_unknown_con_campos_nulos():
+    health = watch.ChannelHealth(["macos", "ntfy"])
+    assert health.as_list() == [_null_row("macos"), _null_row("ntfy")]
+
+
+def test_s3_3_envio_correcto_es_ok(tmp_path):
+    store = _one(tmp_path)
+    health = watch.ChannelHealth(["a", "b"])
+    watch.run_cycle(
+        store, WatchConfig(), [FakeNotifier("a")], NOW, TZ, log=lambda _: None, health=health
+    )
+    assert _row(health, "a") == {
+        "name": "a",
+        "status": "ok",
+        "last_ok": NOW.astimezone(UTC),
+        "last_error": None,
+        "error_since": None,
+    }
+    assert _row(health, "b") == _null_row("b")  # sin intentos
+
+
+def test_s3_4_fallo_fija_error_since_una_sola_vez():
+    health = watch.ChannelHealth(["a"])
+    health.record_error("a", RuntimeError("sin red"), T0)
+    health.record_error("a", RuntimeError("otro"), T0 + timedelta(minutes=5))
+    assert _row(health, "a") == {
+        "name": "a",
+        "status": "error",
+        "last_ok": None,
+        "last_error": "otro",
+        "error_since": T0,
+    }
+
+
+def test_s3_4_en_ciclos_reales(tmp_path):
+    store = _one(tmp_path, minutes=30)
+    cfg = WatchConfig(reminders=(30,))
+    health = watch.ChannelHealth(["a"])
+    bad = FakeNotifier("a", fail=True)
+    for i in range(3):
+        watch.run_cycle(
+            store,
+            cfg,
+            [bad],
+            NOW + timedelta(seconds=15 * i),
+            TZ,
+            log=lambda _: None,
+            health=health,
+        )
+    row = _row(health, "a")
+    assert (row["status"], row["last_error"]) == ("error", "sin red")
+    assert row["error_since"] == NOW.astimezone(UTC)
+
+
+def test_s3_5_recuperacion_conserva_last_error():
+    health = watch.ChannelHealth(["a"])
+    health.record_error("a", RuntimeError("sin red"), T0)
+    health.record_ok("a", T0 + timedelta(minutes=1))
+    assert _row(health, "a") == {
+        "name": "a",
+        "status": "ok",
+        "last_ok": T0 + timedelta(minutes=1),
+        "last_error": "sin red",
+        "error_since": None,
+    }
+
+
+def test_s3_6_un_estado_nuevo_vuelve_a_unknown():
+    health = watch.ChannelHealth(["a"])
+    health.record_ok("a", T0)
+    assert _row(health, "a")["status"] == "ok"
+    assert watch.ChannelHealth(["a"]).as_list() == [_null_row("a")]
+
+
 # --- notificador macOS ---------------------------------------------------------
 
 
