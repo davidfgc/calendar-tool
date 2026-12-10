@@ -13,21 +13,105 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
-from datetime import datetime, timedelta, tzinfo
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta, tzinfo
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .alerts import Alert, plan_alerts
 from .config import ConfigError, WatchConfig, load_config
 from .consolidate import dedupe
+from .snapshot import LOOKAHEAD, snapshot_from_store, write_snapshot
 from .store import DEFAULT_DB, Store
 
 DEFAULT_INTERVAL = 15
-LOOKAHEAD = timedelta(hours=48)
 SENT_RETENTION = timedelta(days=3)
 SYNC_LABEL = "com.calendar-tool.sync"
 WATCH_LABEL = "com.calendar-tool.watch"
+
+
+class ChannelState:
+    """Estado en memoria de un canal de aviso (fechas en UTC)."""
+
+    def __init__(self) -> None:
+        self.status = "unknown"  # unknown | ok | error
+        self.last_ok: datetime | None = None
+        self.last_error: str | None = None  # se conserva tras recuperarse
+        self.error_since: datetime | None = None  # solo mientras status == "error"
+
+
+class ChannelHealth:
+    """Estado por canal entre ciclos (en memoria; lo crea `main` y vive todo el proceso)."""
+
+    def __init__(self, names: Iterable[str] = ()) -> None:
+        self.channels: dict[str, ChannelState] = {}
+        for name in names:
+            self._state(name)
+
+    @classmethod
+    def for_notifiers(cls, notifiers: list) -> ChannelHealth:
+        return cls(_channel_name(n) for n in notifiers)
+
+    def _state(self, name: str) -> ChannelState:
+        return self.channels.setdefault(name, ChannelState())
+
+    def record_ok(self, name: str, now: datetime) -> bool:
+        """Registra un envío correcto. Devuelve True si el canal se recuperó (error → ok)."""
+        state = self._state(name)
+        recovered = state.status == "error"
+        state.status = "ok"
+        state.last_ok = now.astimezone(UTC)
+        state.error_since = None
+        return recovered
+
+    def record_error(self, name: str, error: object, now: datetime) -> bool:
+        """Registra un fallo. Devuelve True si es una transición (primer error u ok → error)."""
+        state = self._state(name)
+        changed = state.status != "error"
+        state.status = "error"
+        state.last_error = str(error)
+        if changed:
+            state.error_since = now.astimezone(UTC)
+        return changed
+
+    def as_list(self) -> list[dict]:
+        """Canales en el orden configurado, con name, status, last_ok, last_error, error_since."""
+        return [
+            {
+                "name": name,
+                "status": st.status,
+                "last_ok": st.last_ok,
+                "last_error": st.last_error,
+                "error_since": st.error_since,
+            }
+            for name, st in self.channels.items()
+        ]
+
+
+class SnapshotPublisher:
+    """Escribe la instantánea y registra solo las transiciones ok↔error de la publicación."""
+
+    def __init__(self, path: str | Path, log: Callable[[str], None] = print) -> None:
+        self.path = Path(path)
+        self._log = log
+        self._failed = False
+
+    def publish(self, build: Callable[[], dict]) -> None:
+        try:
+            write_snapshot(self.path, build())
+        except Exception as exc:  # avisar tiene prioridad: nunca propaga
+            if not self._failed:
+                self._log(f"⚠ snapshot: no se pudo escribir {self.path}: {exc}")
+            self._failed = True
+            return
+        if self._failed:
+            self._log(f"✓ snapshot: escritura recuperada ({self.path})")
+        self._failed = False
+
+
+def _channel_name(notifier) -> str:
+    return getattr(notifier, "name", type(notifier).__name__)
 
 
 def run_cycle(
@@ -37,8 +121,17 @@ def run_cycle(
     now: datetime,
     tz: tzinfo,
     log: Callable[[str], None] = print,
+    health: ChannelHealth | None = None,
 ) -> list[Alert]:
-    """Un ciclo: planifica los avisos pendientes, los envía y los marca como enviados."""
+    """Un ciclo: planifica los avisos pendientes y los envía canal por canal.
+
+    Cada canal tiene su marca ``<marks[0]>#<canal>``. Las marcas base del aviso se guardan
+    solo cuando todos los canales lo entregaron; mientras tanto el planificador lo sigue
+    devolviendo y solo se reintenta el canal que falló. Un canal que falla no se vuelve a
+    intentar en el mismo ciclo. Devuelve los avisos que algún canal entregó en este ciclo.
+    """
+    if health is None:
+        health = ChannelHealth()
     meetings = dedupe(store.events_between(now, now + LOOKAHEAD))
     alerts = plan_alerts(
         meetings,
@@ -49,23 +142,48 @@ def run_cycle(
         is_sent=store.was_sent,
         tz=tz,
     )
+    failed: set[str] = set()  # canales que fallaron en este ciclo
+    delivered_alerts: list[Alert] = []
     for alert in alerts:
+        all_delivered = True
+        sent_now = False
         for notifier in notifiers:
+            name = _channel_name(notifier)
+            channel_mark = f"{alert.marks[0]}#{name}"
+            if store.was_sent(channel_mark):
+                continue
+            if name in failed:
+                all_delivered = False
+                continue
             try:
                 notifier.send(alert)
             except Exception as exc:  # un canal roto no debe bloquear a los demás
-                log(f"⚠ {type(notifier).__name__}: {exc}")
-        for key in alert.marks:
-            store.mark_sent(key, sent_at=now)
-        log(
-            f"{now.astimezone(tz):%Y-%m-%d %H:%M:%S} [{alert.kind}] {alert.title} — {alert.message}"
-        )
+                failed.add(name)
+                all_delivered = False
+                if health.record_error(name, exc, now):
+                    log(f"⚠ {name}: {exc}")
+                continue
+            store.mark_sent(channel_mark, sent_at=now)
+            sent_now = True
+            if health.record_ok(name, now):
+                log(f"✓ {name}: recuperado")
+        if all_delivered:
+            for key in alert.marks:
+                store.mark_sent(key, sent_at=now)
+        if sent_now:
+            delivered_alerts.append(alert)
+            log(
+                f"{now.astimezone(tz):%Y-%m-%d %H:%M:%S} "
+                f"[{alert.kind}] {alert.title} — {alert.message}"
+            )
     store.prune_sent(before=now - SENT_RETENTION)
-    return alerts
+    return delivered_alerts
 
 
 class MacNotifier:
     """Notificación de macOS con sonido (terminal-notifier si existe; si no, osascript)."""
+
+    name = "macos"
 
     def __init__(self, run=subprocess.run, which=shutil.which) -> None:
         self._run = run
@@ -114,7 +232,7 @@ def send_test(notifiers: list) -> int:
     )
     failed = False
     for notifier in notifiers:
-        name = type(notifier).__name__
+        name = _channel_name(notifier)
         try:
             notifier.send(alert)
             print(f"✓ {name}")
@@ -274,14 +392,42 @@ def main(argv: list[str] | None = None) -> int:
 
     store = Store(args.db)
     notifiers = build_notifiers(config)
+    health = ChannelHealth.for_notifiers(notifiers)
+
+    def log(line: str) -> None:
+        print(line, flush=True)
+
+    publisher = None
+    if config.export.enabled:
+        target = config.export.path or Path(args.db).expanduser().parent / "snapshot.json"
+        publisher = SnapshotPublisher(target, log=log)
     try:
         while True:
             try:
                 tz = _resolve_tz(config.timezone)
                 now = datetime.now(tz)
                 run_cycle(
-                    store, config.watch, notifiers, now, tz, log=lambda s: print(s, flush=True)
+                    store,
+                    config.watch,
+                    notifiers,
+                    now,
+                    tz,
+                    log=log,
+                    health=health,
                 )
+                if publisher:  # al final del ciclo exitoso, ya con el resultado de los envíos
+                    publisher.publish(
+                        partial(
+                            snapshot_from_store,
+                            store,
+                            now=now,
+                            account_names=[a.name for a in config.accounts],
+                            watch_cfg=config.watch,
+                            refresh_seconds=args.interval,
+                            timezone=config.timezone,
+                            channels=health,
+                        )
+                    )
             except Exception as exc:
                 print(f"⚠ ciclo fallido: {exc}", file=sys.stderr, flush=True)
             if args.once:

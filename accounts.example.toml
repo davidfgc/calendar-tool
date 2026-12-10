@@ -31,7 +31,7 @@ calendars = ["primary"]
 
 # --- Avisos de calendar-watch (opcional) ---
 # [watch]
-# reminders = [10, 1]        # minutos antes de cada reunión
+# reminders = [5, 1]         # minutos antes de cada reunión
 # stale_after_minutes = 15   # avisar si una cuenta lleva más de esto sin sincronizar
 
 # --- Avisos en Android vía ntfy (opcional) ---
@@ -39,3 +39,9 @@ calendars = ["primary"]
 # [notify.ntfy]
 # topic = "cal-cambia-esto-por-un-nombre-aleatorio"
 # server = "https://ntfy.sh"
+
+# --- Instantánea para otros programas (opcional) ---
+# calendar-watch escribe 'snapshot.json' en cada ciclo, por defecto junto a la base (--db).
+# [export]
+# snapshot = "~/.local/share/calendar-tool/snapshot.json"   # otra ruta
+# snapshot = false                                           # no publicar el archivo

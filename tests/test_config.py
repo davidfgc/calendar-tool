@@ -83,3 +83,39 @@ subject = "me@cliente.com"
     config = load_config(cfg)
     assert config.accounts[0].service_account_file is not None
     assert config.accounts[0].subject == "me@cliente.com"
+
+
+# --- [export] (S1.3) ---------------------------------------------------------------
+
+_BASE = '[accounts.p]\ncredentials_file = "c.json"\n'
+
+
+def test_s1_3_export_por_defecto(tmp_path):
+    config = load_config(write_cfg(tmp_path, _BASE))
+    assert (config.export.enabled, config.export.path) == (True, None)
+
+
+def test_s1_3_export_ruta_con_tilde_expandida(tmp_path):
+    from pathlib import Path
+
+    config = load_config(write_cfg(tmp_path, _BASE + '[export]\nsnapshot = "~/out/s.json"\n'))
+    assert config.export.enabled is True
+    assert config.export.path == str(Path("~/out/s.json").expanduser())
+
+
+def test_s1_3_export_false_desactiva(tmp_path):
+    config = load_config(write_cfg(tmp_path, _BASE + "[export]\nsnapshot = false\n"))
+    assert config.export.enabled is False
+
+
+@pytest.mark.parametrize(
+    "line", ["snapshot = true", "snapshot = 5", 'snapshot = ""', "snapshot = []"]
+)
+def test_s1_3_export_tipo_invalido(tmp_path, line):
+    with pytest.raises(ConfigError, match="export.snapshot debe ser una ruta"):
+        load_config(write_cfg(tmp_path, _BASE + f"[export]\n{line}\n"))
+
+
+def test_s1_3_export_debe_ser_tabla(tmp_path):
+    with pytest.raises(ConfigError, match=r"\[export\] debe ser una tabla"):
+        load_config(write_cfg(tmp_path, 'export = "x"\n' + _BASE))

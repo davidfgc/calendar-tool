@@ -112,7 +112,7 @@ uv run calendar-tool sync --config "$PWD/accounts.toml" --hours 24 --db /ruta/ca
 Comando aparte que lee la base SQLite (la llena `calendar-tool sync`) y avisa con una
 notificación de macOS con sonido:
 
-- **Recordatorios** 10 y 1 minuto antes de cada reunión, con el enlace (Meet/Zoom/Teams)
+- **Recordatorios** 5 y 1 minuto antes de cada reunión, con el enlace (Meet/Zoom/Teams)
   cuando existe; al pulsar la notificación se abre (requiere `terminal-notifier`; sin él
   se usa `osascript`).
 - **Conflictos** entre reuniones que se solapan, una sola vez por conflicto.
@@ -130,8 +130,64 @@ cada canal y termina). Ajustes opcionales en `accounts.toml`:
 
 ```toml
 [watch]
-reminders = [10, 1]        # minutos antes
+reminders = [5, 1]         # minutos antes
 stale_after_minutes = 15
+```
+
+### Instantánea (`snapshot.json`)
+
+En cada ciclo exitoso (también con `--once`), después de enviar los avisos, `calendar-watch`
+escribe un archivo JSON con el estado actual. Sirve para que otro programa (una pantalla,
+un panel, un script) lea las próximas reuniones y la salud de los avisos sin conocer SQLite
+ni las reglas de filtro y deduplicación.
+
+- **Ruta:** `snapshot.json` en el mismo directorio que `--db` (con el valor por defecto,
+  `~/.local/share/calendar-tool/snapshot.json`). Se escribe de forma atómica (archivo
+  temporal, `fsync` y renombrado) y con permisos `600`: contiene títulos de reuniones.
+- **`[export]` en `accounts.toml`:** `snapshot = "<ruta>"` cambia la ruta (se expande `~`);
+  `snapshot = false` desactiva la publicación y `calendar-watch` se comporta como antes.
+- Si el ciclo falla no se escribe nada y se conserva el archivo anterior. Si la escritura
+  falla, los avisos siguen y el log lo indica solo al fallar y al recuperarse.
+- La frescura de `generated_at` indica que `calendar-watch` sigue vivo.
+
+| Campo | Contenido |
+|---|---|
+| `schema`, `version` | Constantes `"calendar-tool.snapshot"` y `1` |
+| `generated_at` | Cuándo se escribió (UTC, termina en `Z`) |
+| `refresh_seconds`, `timezone` | `--interval`; zona IANA configurada o `null` |
+| `reminders_minutes` | Opcional: minutos de aviso, de mayor a menor |
+| `accounts[]` | `name`, `status` (`ok`/`stale`/`error`), `last_success`, `last_error`; ordenadas por nombre |
+| `meetings[]` | Próximas 48 h, sin duplicados: `id`, `title`, `start`, `end`, `accounts`, `join_url` (`https://` o `null`), `busy` |
+| `channels[]` | `name` (`macos`, `ntfy`), `status` (`ok`/`error`/`unknown`), `last_ok`, `last_error`, `error_since` |
+
+`status` de una cuenta es `ok` si su último éxito tiene como máximo `stale_after_minutes`;
+si no, `error` cuando hay un error registrado y `stale` en otro caso. El estado de los
+canales vive en memoria: tras reiniciar `calendar-watch`, vuelve a `unknown`.
+
+Para revisar el estado a mano, `uv run calendar-tool snapshot --config accounts.toml [--db RUTA]`
+imprime el mismo JSON en la terminal con la misma función de construcción, sin escribir
+ningún archivo ni usar la red. Los canales salen en `unknown` (ese proceso no ha enviado
+avisos) y `refresh_seconds` es el valor por defecto de `calendar-watch` (15).
+
+**Versionado.** Agregar campos opcionales no cambia la versión; quitar un campo o cambiar su
+significado pasa a `version: 2`. Quien consume ignora los campos desconocidos. El esquema
+(JSON Schema draft 2020-12) está en `src/calendar_tool/schemas/snapshot-v1.schema.json`.
+
+Ejemplo mínimo:
+
+```json
+{
+  "schema": "calendar-tool.snapshot",
+  "version": 1,
+  "generated_at": "2026-12-08T14:03:15Z",
+  "refresh_seconds": 15,
+  "timezone": null,
+  "accounts": [],
+  "meetings": [],
+  "channels": [
+    {"name": "macos", "status": "unknown", "last_ok": null, "last_error": null, "error_since": null}
+  ]
+}
 ```
 
 ### Avisos en Android (ntfy)
