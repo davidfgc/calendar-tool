@@ -1,7 +1,7 @@
 # calendar-snapshot: instantánea publicada, salud de canales y avisos confiables
 
 `calendar-watch` publica en cada ciclo un `snapshot.json` versionado (contrato v1) con las reuniones ya filtradas, el estado de las cuentas y la salud de los canales de aviso. Además, el aviso de 1 minuto deja de perderse (arreglo B) y los recordatorios pasan a 5 y 1 min.
-Origen: [AD-04](/Users/dfg/dev/3_pruna/agents/betty/docs/arquitectura/04-integracion-calendar-tool.md) (secciones 5, 6, 6.1, 6.2, 6.3, 7 y 8). Registro de Betty: [iteracion-0](/Users/dfg/dev/3_pruna/agents/betty/odd/tasks/iteracion-0.md). Rama: `feat/calendar-snapshot` (sin push; el PR se abre solo con la aprobación del usuario).
+Origen: [AD-04](/Users/dfg/dev/3_pruna/agents/betty/docs/arquitectura/04-integracion-calendar-tool.md) (secciones 5, 6, 6.1, 6.2, 6.3, 7 y 8). Registro de Betty: [iteracion-0](/Users/dfg/dev/3_pruna/agents/betty/odd/tasks/iteracion-0.md). Rama: `feat/calendar-snapshot`, PR #4 (aprobado y mergeado a `main`; ver L6).
 
 ## Valor
 
@@ -357,7 +357,7 @@ Cada uno parte del mínimo y cambia solo lo indicado; cada uno es un fixture que
 
 ## Tasks
 
-Cada tarea es una unidad revisable (≤ ~400 líneas cambiadas) con sus tests y docs en el mismo commit. Dependencias: CT1 es independiente; CT2 → CT3 → CT4 → CT5 → CT6 → CT7. **El PR se abre solo con la aprobación del usuario; no hay push.**
+Cada tarea es una unidad revisable (≤ ~400 líneas cambiadas) con sus tests y docs en el mismo commit. Dependencias: CT1 es independiente; CT2 → CT3 → CT4 → CT5 → CT6 → CT7. El push, el PR y el merge fueron decisiones del usuario (L6).
 
 | ID | Specs | Qué | Depende de | Ruta | Commit |
 |---|---|---|---|---|---|
@@ -423,3 +423,9 @@ Cada tarea es una unidad revisable (≤ ~400 líneas cambiadas) con sus tests y 
   > - Recordatorios por defecto a 5 y 1 min (antes 10 y 1).
   > - Nuevo `calendar-tool snapshot` para ver la instantánea en la terminal.
   > - `jsonschema` como dependencia de desarrollo. Tests: 182 passed; ruff limpio.
+- **L6** (2026-12-09, entrega):
+  - La rama se pusheó y se abrió el PR #4 (2026-12-07) con la descripción de L5.
+  - Puesta en marcha: el LaunchAgent `com.calendar-tool.watch` se reinició el 2026-12-05 a las 21:03 con esta rama activa. El 2026-12-09, `~/.local/share/calendar-tool/snapshot.json` (permisos `600`) valida contra el esquema: 4 cuentas en `ok`, `reminders_minutes` `[5, 1]` y canal `macos` en `ok`. El aviso de despliegue de L4 queda resuelto.
+  - Revisión: `uv run pytest` → 182 passed; `ruff check` y `ruff format --check` limpios; `grep -ri betty` sin resultados.
+  - ntfy sigue sin configurar (R6): `channels` solo lista `macos`.
+  - El usuario aprobó el merge del PR #4, que incluye este registro actualizado y `AGENTS.md` (antes sin trackear; L2 lo dejaba fuera de la rama) con el subcomando `snapshot`, `snapshot.json` y la dependencia del LaunchAgent con la copia de trabajo.
